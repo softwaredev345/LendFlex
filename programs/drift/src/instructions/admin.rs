@@ -10,7 +10,7 @@ use std::convert::{identity, TryInto};
 use std::mem::size_of;
 
 use crate::controller;
-use crate::controller::token::{close_vault, initialize_immutable_owner, initialize_token_account, create_pda_token_account};
+use crate::controller::token::{close_vault, initialize_immutable_owner, initialize_token_account};
 use crate::error::ErrorCode;
 use crate::get_then_update_id;
 use crate::ids::{admin_hot_wallet, amm_spread_adjust_wallet, mm_oracle_crank_wallet};
@@ -169,20 +169,13 @@ pub fn handle_initialize_spot_market(
         &ctx.accounts.drift_signer,
         &ctx.accounts.spot_market_mint,
     )?;
-    const INSURANCE_FUND_VAULT_SEED: &str = "insurance_fund_vault";
-    create_pda_token_account(
-        &ctx.accounts.drift_signer,
-        &ctx.accounts.admin,
-        &ctx.accounts.insurance_fund_vault,
-        &ctx.accounts.spot_market_mint.to_account_info(),
-        &ctx.accounts.system_program,
+
+    initialize_token_account(
         &ctx.accounts.token_program,
-        &[&[
-            INSURANCE_FUND_VAULT_SEED.as_bytes(),
-            state.number_of_spot_markets.to_le_bytes().as_ref(),
-            &[ctx.bumps.insurance_fund_vault][..],
-        ][..]], 
-       )?;
+        &ctx.accounts.insurance_fund_vault,
+        &ctx.accounts.drift_signer,
+        &ctx.accounts.spot_market_mint,
+    )?;
 
     validate_borrow_rate(optimal_utilization, optimal_borrow_rate, max_borrow_rate, 0)?;
 
@@ -4491,19 +4484,19 @@ pub fn handle_update_spot_auction_duration(
     Ok(())
 }
 
-pub fn handle_admin_disable_update_perp_bid_ask_twap(
+pub fn handle_admin_update_user_stats_paused_operations(
     ctx: Context<AdminDisableBidAskTwapUpdate>,
-    disable: bool,
+    paused_operations: u8,
 ) -> Result<()> {
     let mut user_stats = load_mut!(ctx.accounts.user_stats)?;
 
     msg!(
-        "disable_update_perp_bid_ask_twap: {:?} -> {:?}",
-        user_stats.disable_update_perp_bid_ask_twap,
-        disable
+        "user_stats.paused_operations: {:?} -> {:?}",
+        user_stats.paused_operations,
+        paused_operations
     );
 
-    user_stats.disable_update_perp_bid_ask_twap = disable;
+    user_stats.paused_operations = paused_operations;
     Ok(())
 }
 
@@ -5270,12 +5263,15 @@ pub struct InitializeSpotMarket<'info> {
     /// CHECK: checked in `initialize_spot_market`
     pub spot_market_vault: AccountInfo<'info>,
     #[account(
-        mut,
+        init,
         seeds = [b"insurance_fund_vault".as_ref(), state.number_of_spot_markets.to_le_bytes().as_ref()],
         bump,
+        payer = admin,
+        space = get_vault_len(&spot_market_mint)?,
+        owner = token_program.key()
     )]
     /// CHECK: checked in `initialize_spot_market`
-    pub insurance_fund_vault: UncheckedAccount<'info>,
+    pub insurance_fund_vault: AccountInfo<'info>,
     #[account(
         constraint = state.signer.eq(&drift_signer.key())
     )]
